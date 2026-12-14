@@ -16,7 +16,8 @@ Cochez un point (`- [x]`) seulement quand vous l'avez **constaté**, et écrivez
   - `python -m pytest api/tests -q` → 113 passed.
 - [x] un lot du générateur arrive sur `/ingest/batch`
   - lot `mixed` de 500 → `202`, puis archivé dans N1, N2, N3.
-- [ ] chaque membre de l'équipe sait réinitialiser la plateforme
+- [x] chaque membre de l'équipe sait réinitialiser la plateforme
+  - confirmé par l'équipe (A, B, C) : `docker compose down -v` puis `docker compose up -d --pull never` ; procédure décrite dans le README.
 
 ## Partie 2 — Recevoir les lots sans se faire tromper
 
