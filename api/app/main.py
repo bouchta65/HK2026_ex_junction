@@ -1,23 +1,20 @@
-"""API HK 2026 : point de départ fourni par l'organisation.
+"""API HK 2026 - Chronique de confiance : assemblage.
 
-Ce qui MARCHE déjà :
-  - lecture des variables d'environnement du jury (classe Settings) ;
-  - connexion à TimescaleDB (pool asynchrone `app.state.db`) ;
-  - connexion aux trois MinIO (`app.state.minio["n1" | "n2" | "n3"]`, bucket `logs` déjà créé) ;
-  - déclaration des 14 métriques obligatoires et des métriques de tableau de bord (module `metrics`) ;
-  - GET /health et GET /metrics ;
-  - mise à jour de hk_storage_healthy toutes les 5 s ;
-  - métriques alimentées automatiquement : requêtes HTTP par route et code (hk_http_*),
-    hk_build_info, et toutes les 10 s depuis la base : hk_custody_chain_length,
-    hk_privacy_subjects, hk_integrity_incidents_open.
+Ce fichier ne contient AUCUNE logique métier : il lit la configuration, ouvre les connexions,
+démarre les tâches de fond de chaque module et délègue chaque route à son module.
+Pour éviter les conflits Git, il ne change plus après la mise en place du squelette.
 
-Ce qui reste à coder par l'équipe : toutes les routes qui répondent 501 (voir SUJET.md, partie
-indiquée dans chaque route) et l'alimentation des métriques marquées « À ALIMENTER ».
-Vous pouvez réorganiser ce fichier comme vous voulez, sans renommer les métriques.
-Les calculs communs (signature, PoW, Merkle, chaîne de garde, pseudonyme) sont dans `app/hklib.py`.
+    Module               Responsable   Partie(s)
+    app/ingest.py        A             2 (réception, PoW, rejeu) + chaîne de garde et Merkle
+    app/pipeline.py      A             2 (calculs purs, exécutés dans un pool de processus)
+    app/storage.py       B             3 (archivage N1/N2/N3, /storage/status)
+    app/integrity.py     B             4 (vérificateur, réparation, /integrity/*)
+    app/privacy.py       C             3 (nettoyage, pseudonymes, secrets, chiffrement) + 5 (effacement)
+    app/forensics.py     C             5 (/forensics/search)
+    app/audit.py         C             5 (journal d'audit chaîné, /audit/access)
+    app/metrics.py       commun        toutes les métriques (noms imposés)
+    app/hklib.py         organisation  calculs de référence (ne pas modifier)
 """
-
-from __future__ import annotations
 
 import asyncio
 import os
@@ -29,11 +26,14 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from minio import Minio
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
+from . import audit, forensics, ingest, integrity, privacy, storage
+from .metrics import NODES, init_label_sets, metrics
+
 BUCKET = "logs"
-NODES = ("n1", "n2", "n3")
+MINIO_HOSTS = {"n1": "warm-n1:9000", "n2": "cold-n2:9000", "n3": "cold-n3:9000"}
 
 
 # --- configuration (noms imposés par le jury) -----------------------------------
@@ -55,87 +55,6 @@ class Settings:
     hot_retention_hours: int = field(default_factory=lambda: int(os.environ.get("HK_HOT_RETENTION_HOURS", "24")))
     worm_retention_days: int = field(default_factory=lambda: int(os.environ.get("HK_WORM_RETENTION_DAYS", "365")))
     integrity_interval_s: int = field(default_factory=lambda: int(os.environ.get("HK_INTEGRITY_INTERVAL_SECONDS", "10")))
-
-
-MINIO_HOSTS = {"n1": "warm-n1:9000", "n2": "cold-n2:9000", "n3": "cold-n3:9000"}
-
-
-# --- les 14 métriques obligatoires (noms exacts, ne pas renommer) ----------------
-
-class metrics:  # noqa: N801 - simple espace de noms
-    logs_received = Counter("hk_logs_received_total", "Événements reçus (avant contrôles)")
-    logs_accepted = Counter("hk_logs_accepted_total", "Événements acceptés et stockés")
-    batches = Counter("hk_batches_total", "Lots traités", ["result"])
-    ingestion_seconds = Histogram(
-        "hk_ingestion_seconds", "Réception complète -> écriture durable Hot",
-        buckets=(0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5))
-    pow_validations = Counter("hk_pow_validations_total", "Contrôles de preuve de travail", ["result"])
-    pow_difficulty = Gauge("hk_pow_difficulty", "Difficulté PoW exigée (bits)")
-    replication_lag = Gauge("hk_replication_lag_seconds", "Retard de réplication", ["node"])
-    storage_healthy = Gauge("hk_storage_healthy", "1 si le stockage répond", ["node"])
-    integrity_last_verification = Gauge("hk_integrity_last_verification_timestamp", "Horodatage Unix de la dernière vérification")
-    integrity_incidents = Counter("hk_integrity_incidents_total", "Corruptions détectées")
-    restorations = Counter("hk_restorations_total", "Restaurations", ["source", "target"])
-    secret_redactions = Counter("hk_secret_redactions_total", "Secrets masqués", ["kind"])
-    privacy_erasure = Counter("hk_privacy_erasure_total", "Crypto-effacements", ["result"])
-    forensic_access = Counter("hk_forensic_access_total", "Accès forensiques", ["result"])
-
-    # --- métriques de tableau de bord (contracts/metrics-dashboard.txt) ---------------
-    # Alimentées par le socle :
-    http_requests = Counter("hk_http_requests_total", "Requêtes HTTP par route, méthode et code", ["route", "method", "code"])
-    http_duration = Histogram(
-        "hk_http_request_duration_seconds", "Durée des requêtes HTTP par route", ["route"],
-        buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0))
-    build_info = Gauge("hk_build_info", "Identité du rendu (valeur 1)", ["team"])
-    custody_chain_length = Gauge("hk_custody_chain_length", "Nombre de maillons dans custody (lu en base)")
-    privacy_subjects = Gauge("hk_privacy_subjects", "Sujets dont la clé est active ou détruite (lu en base)", ["state"])
-    integrity_incidents_open = Gauge("hk_integrity_incidents_open", "Incidents d'intégrité non résolus (lu en base)")
-    # À ALIMENTER par l'équipe :
-    rejections = Counter("hk_rejections_total", "Lots refusés par cause", ["cause"])
-    pow_window_events = Gauge("hk_pow_window_events", "Événements comptés dans la fenêtre glissante de 1 s")
-    replication_writes = Counter("hk_replication_writes_total", "Écritures d'objets par nœud", ["node", "result"])
-    replication_pending = Gauge("hk_replication_pending_objects", "Objets en attente de copie par nœud", ["node"])
-    integrity_objects_verified = Counter("hk_integrity_objects_verified_total", "Objets N1 relus et vérifiés")
-    integrity_verification_seconds = Histogram(
-        "hk_integrity_verification_duration_seconds", "Durée d'un passage du vérificateur",
-        buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0))
-    chain_valid = Gauge("hk_chain_valid", "1 si la chaîne recalculée est intacte", ["chain"])
-    audit_entries = Counter("hk_audit_entries_total", "Lignes ajoutées au journal d'audit", ["action", "result"])
-    forensic_denials = Counter("hk_forensic_denials_total", "Accès forensiques refusés par motif", ["reason"])
-
-
-REJECTION_CAUSES = ("structure", "pow", "hash", "key", "signature", "clock", "replay")
-DENIAL_REASONS = ("role", "case", "reason", "approval", "export")
-
-
-def _init_label_sets() -> None:
-    """Crée chaque série à 0 pour que Grafana affiche les panneaux dès le démarrage."""
-    for result in ("accepted", "rejected"):
-        metrics.batches.labels(result=result)
-        metrics.pow_validations.labels(result=result)
-    for node in NODES:
-        metrics.replication_lag.labels(node=node).set(0)
-        metrics.storage_healthy.labels(node=node).set(0)
-    metrics.restorations.labels(source="n2", target="n1")
-    for kind in ("token", "password", "cookie", "key"):
-        metrics.secret_redactions.labels(kind=kind)
-    for result in ("success", "failed"):
-        metrics.privacy_erasure.labels(result=result)
-    for result in ("allowed", "denied"):
-        metrics.forensic_access.labels(result=result)
-    metrics.pow_difficulty.set(6)
-    # Tableau de bord : les compteurs démarrent à 0. hk_chain_valid n'est PAS initialisé :
-    # tant que l'équipe ne le calcule pas, Grafana affiche « pas de mesure » plutôt qu'un faux 1.
-    metrics.build_info.labels(team=os.environ.get("HK_TEAM_SLUG", "inconnue")).set(1)
-    for cause in REJECTION_CAUSES:
-        metrics.rejections.labels(cause=cause)
-    for reason in DENIAL_REASONS:
-        metrics.forensic_denials.labels(reason=reason)
-    for node in NODES:
-        metrics.replication_pending.labels(node=node).set(0)
-        for result in ("ok", "failed"):
-            metrics.replication_writes.labels(node=node, result=result)
-    metrics.pow_window_events.set(0)
 
 
 # --- dépendances --------------------------------------------------------------
@@ -188,6 +107,10 @@ async def db_watch(app: FastAPI) -> None:
         await asyncio.sleep(10)
 
 
+# Modules qui ont des tâches de fond : chacun expose `start(app) -> list[Task]` et `stop(app)`.
+BACKGROUND_MODULES = (ingest, storage, integrity)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = Settings()
@@ -198,12 +121,15 @@ async def lifespan(app: FastAPI):
         node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password, secure=False)
         for node in NODES
     }
-    _init_label_sets()
-    watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app))]
-    # À vous : démarrer ici vos tâches de fond (vérificateur d'intégrité, réplication...).
+    init_label_sets()
+    tasks = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app))]
+    for module in BACKGROUND_MODULES:
+        tasks += await module.start(app)
     yield
-    for watcher in watchers:
-        watcher.cancel()
+    for task in tasks:
+        task.cancel()
+    for module in reversed(BACKGROUND_MODULES):
+        await module.stop(app)
     await app.state.db.close()
 
 
@@ -224,6 +150,8 @@ async def http_metrics(request: Request, call_next):
         metrics.http_requests.labels(route=route, method=request.method, code=str(code)).inc()
         metrics.http_duration.labels(route=route).observe(time.perf_counter() - start)
 
+
+# --- routes du socle ------------------------------------------------------------
 
 @app.get("/health")
 async def health(request: Request):
@@ -247,45 +175,43 @@ async def prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-def todo(part: str) -> JSONResponse:
-    return JSONResponse({"detail": f"non codé ({part} de SUJET.md)"}, status_code=501)
+# --- routes déléguées (une ligne chacune : la logique est dans le module) ------------
 
-
-@app.post("/ingest/batch")
+@app.post("/ingest/batch")                                 # A - partie 2
 async def ingest_batch(request: Request):
-    return todo("partie 2")
+    return await ingest.handle(request)
 
 
-@app.get("/storage/status")
-async def storage_status():
-    return todo("partie 3")
+@app.get("/storage/status")                                # B - partie 3
+async def storage_status(request: Request):
+    return await storage.status(request)
 
 
-@app.get("/integrity/status")
-async def integrity_status():
-    return todo("partie 4")
+@app.get("/integrity/status")                              # B - partie 4
+async def integrity_status(request: Request):
+    return await integrity.status(request)
 
 
-@app.post("/integrity/verify")
-async def integrity_verify():
-    return todo("partie 4")
+@app.post("/integrity/verify")                             # B - partie 4
+async def integrity_verify(request: Request):
+    return await integrity.verify(request)
 
 
-@app.get("/forensics/search")
-async def forensics_search():
-    return todo("partie 5")
+@app.get("/forensics/search")                              # C - partie 5
+async def forensics_search(request: Request):
+    return await forensics.search(request)
 
 
-@app.post("/privacy/erase/{subject_id}")
-async def privacy_erase(subject_id: str):
-    return todo("partie 5")
+@app.post("/privacy/erase/{subject_id}")                   # C - partie 5
+async def privacy_erase(request: Request, subject_id: str):
+    return await privacy.erase(request, subject_id)
 
 
-@app.get("/privacy/status/{subject_id}")
-async def privacy_status(subject_id: str):
-    return todo("partie 5")
+@app.get("/privacy/status/{subject_id}")                   # C - partie 5
+async def privacy_status(request: Request, subject_id: str):
+    return await privacy.status(request, subject_id)
 
 
-@app.get("/audit/access")
-async def audit_access():
-    return todo("partie 5")
+@app.get("/audit/access")                                  # C - partie 5
+async def audit_access(request: Request):
+    return await audit.access(request)

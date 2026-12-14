@@ -1,0 +1,1 @@
+-- Parties 3 et 4 (responsable B) : archivage, réplication, intégrité.

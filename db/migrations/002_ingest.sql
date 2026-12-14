@@ -1,0 +1,1 @@
+-- Partie 2 (responsable A) : réception, rejeu, chaîne de garde.
