@@ -295,15 +295,19 @@ def event_rows_copy(batch_id: str, logs: list[dict[str, Any]], cleaned: list[dic
     responsable C) : ce module ne décide jamais lui-même de ce qui est conservé en clair.
     """
     # Seuls source_node, action et content_masked sont du texte libre : le reste est validé par le
-    # schéma (UUID, énumérations, entier, date) ou produit ici (HMAC et hash en hexadécimal).
-    text = _copy_text
+    # schéma (UUID, énumérations, entier, date) ou produit ici (HMAC et hash en hexadécimal, jamais
+    # de caractère spécial). Un seul test par événement sur les trois champs libres réunis (7
+    # recherches par ligne coûtaient ~4 ms par lot) ; l'échappement champ par champ reste l'exception.
+    text, special = _copy_text, _COPY_SPECIAL.search
     lines = []
     for index, (event, clean, ts, leaf) in enumerate(zip(logs, cleaned, times, leaves_hex)):
+        node, action, content = event["source_node"], clean["action"], clean["content_masked"]
+        if content is None or special(node + action + content):
+            node, action, content = text(node), text(action), text(content)
         lines.append("\t".join((
-            event["log_id"], batch_id, ts.isoformat(), event["source_type"], text(event["source_node"]),
-            text(clean["src_ip_pseudo"]), text(clean["dst_ip_pseudo"]), text(clean["subject_pseudo"]),
-            text(clean["actor_pseudo"]), text(clean["action"]), str(event["status"]), event["event_type"],
-            text(clean["content_masked"]), str(index), leaf)))
+            event["log_id"], batch_id, ts.isoformat(), event["source_type"], node,
+            clean["src_ip_pseudo"], clean["dst_ip_pseudo"], clean["subject_pseudo"], clean["actor_pseudo"],
+            action, str(event["status"]), event["event_type"], content, str(index), leaf)))
     lines.append("")
     return "\n".join(lines).encode("utf-8")
 

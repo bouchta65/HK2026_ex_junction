@@ -50,9 +50,12 @@ x-minio: &minio
     MINIO_SCANNER_SPEED: fastest
   networks: [data]
   restart: unless-stopped
+  # Budget total : 4 vCPU (inchangé). Mesuré sous 15 000 évts/s : chaque MinIO ~0,10-0,14 vCPU
+  # (archives regroupées), Prometheus et Grafana presque au repos, API et base saturées : 0,25 vCPU
+  # pris à MinIO (3 x 0,05), Prometheus et Grafana (0,05 chacun) pour l'API (+0,15) et la base (+0,1).
   deploy:
     resources:
-      limits: {cpus: "0.25", memory: 384M}
+      limits: {cpus: "0.2", memory: 384M}
 
 services:
   api:
@@ -75,7 +78,7 @@ services:
       retries: 24
     deploy:
       resources:
-        limits: {cpus: "1.5", memory: 1536M}
+        limits: {cpus: "1.65", memory: 1536M}
 
   storage-init:
     build: *python-build
@@ -109,7 +112,7 @@ services:
       retries: 90
     deploy:
       resources:
-        limits: {cpus: "1.0", memory: 1536M}
+        limits: {cpus: "1.1", memory: 1536M}
 
   warm-n1:
     <<: *minio
@@ -142,7 +145,7 @@ services:
     restart: unless-stopped
     deploy:
       resources:
-        limits: {cpus: "0.25", memory: 512M}
+        limits: {cpus: "0.2", memory: 512M}
 
   # --- exporteurs pour les tableaux de bord (fournis, ne pas retirer) -------------------
   cadvisor:            # CPU, mémoire, réseau, redémarrages de chaque conteneur
@@ -247,7 +250,7 @@ services:
     restart: unless-stopped
     deploy:
       resources:
-        limits: {cpus: "0.25", memory: 384M}
+        limits: {cpus: "0.2", memory: 384M}
 
 networks:
   application: {}
