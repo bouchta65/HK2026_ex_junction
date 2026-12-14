@@ -10,3 +10,4 @@ tmp/
 PUBLIC_VALIDATION_REPORT.json
 
 .pytest_cache/
+PREFLIGHT_REPORT.json

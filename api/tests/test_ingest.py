@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import hklib, ingest, pipeline  # noqa: E402
+from app import hklib, ingest, pipeline, privacy  # noqa: E402
 
 HMAC_KEY = "test-hmac-key"
 
@@ -175,12 +175,13 @@ def test_rows_never_contain_identifiers_in_clear():
 def test_copy_escaping_keeps_one_line_per_row():
     hostile = "a\tb\nc\rd\\e\x00f"
     logs = [make_event(0, action=hostile, source_node=hostile[:60])]
-    copy = pipeline.event_rows_copy("b", logs, [datetime.now(timezone.utc)], ("00",)).decode()
+    cleaned = [privacy.clean_event(event, "k") for event in logs]
+    copy = pipeline.event_rows_copy("b", logs, cleaned, [datetime.now(timezone.utc)], ("00",)).decode()
     lines = copy.splitlines()
     assert len(lines) == 1 and len(lines[0].split("\t")) == len(pipeline.COPY_COLUMNS)
     assert "\x00" not in copy
     assert "a\\tb\\nc\\rd\\\\e�f" in copy           # échappements du format texte de COPY
-    assert lines[0].split("\t")[pipeline.COPY_COLUMNS.index("content_masked")] == "\\N"
+    assert lines[0].split("\t")[pipeline.COPY_COLUMNS.index("content_masked")] == pipeline._copy_text(cleaned[0]["content_masked"])
 
 
 def test_insufficient_pow_stops_before_expensive_checks():

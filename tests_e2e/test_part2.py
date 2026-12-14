@@ -103,7 +103,23 @@ def body(batch: dict) -> bytes:
     return json.dumps(batch, ensure_ascii=False).encode()
 
 
+def archives_idle(url: str, timeout: float = 15.0) -> None:
+    """L'archivage d'un lot ACCEPTÉ est asynchrone (< 5 s) : on attend qu'il soit fini avant de
+    mesurer, pour qu'un objet d'un lot précédent ne soit pas pris pour une trace du refus."""
+    metrics_url = url.rsplit("/", 2)[0] + "/metrics"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with urllib.request.urlopen(metrics_url, timeout=10) as resp:
+            text = resp.read().decode()
+        pending = [float(line.rsplit(" ", 1)[1]) for line in text.splitlines()
+                   if line.startswith("hk_replication_pending_objects{")]
+        if pending and not any(pending):
+            return
+        time.sleep(0.2)
+
+
 def expect_rejected(url: str, label: str, payload: bytes, code: int, cause: str) -> None:
+    archives_idle(url)
     before = state()
     status, resp = post(url, payload)
     for _ in range(50):                        # les refus sont écrits en arrière-plan (< 1 s)
