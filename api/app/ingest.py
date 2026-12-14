@@ -40,7 +40,7 @@ from psycopg import errors as pg_errors
 from psycopg_pool import AsyncConnectionPool
 from starlette.requests import ClientDisconnect
 
-from . import hklib, pipeline, storage
+from . import hklib, pipeline, privacy, storage
 from .contracts import AcceptedBatch
 from .metrics import metrics
 from .pipeline import Analysis, Rejected
@@ -386,10 +386,13 @@ class Ingestor:
 
         # 7. rejeu, puis écriture atomique (validation groupée, voir ChainWriter)
         seq, custody_hash = await self.chain.submit(a)
+        privacy.count_redactions(a.redactions)          # secrets masqués d'un lot effectivement stocké
         return AcceptedBatch(
             batch_id=a.batch_id, created_at=a.created_at, source_module=a.source_module,
             payload_hash=a.payload_hash, merkle_root=a.merkle_root, merkle_leaves=a.merkle_leaves,
-            custody_seq=seq, custody_hash=custody_hash, event_count=a.events, body=body)
+            custody_seq=seq, custody_hash=custody_hash, event_count=a.events, key_fingerprint=a.fingerprint,
+            archive_events=a.archive_events, subjects=a.subjects, sealed_blocks=a.sealed_blocks,
+            batch_keys=a.batch_keys)
 
     async def _hand_over(self, batch: AcceptedBatch) -> None:
         """Remet le lot accepté à l'archivage (B). Le lot est déjà accepté : aucune erreur ne remonte."""

@@ -192,6 +192,11 @@ class Analysis:
     merkle_root: str = ""
     merkle_leaves: tuple[str, ...] = ()
     rows_copy: bytes = b""                           # lignes `events` nettoyées, format COPY
+    archive_events: bytes = b""                      # événements archivés, personnel chiffré (privacy)
+    subjects: tuple[str, ...] = ()                   # pseudonymes des sujets (index "k" de l'archive)
+    sealed_blocks: tuple[str, ...] = ()              # bloc chiffré de chaque sujet
+    batch_keys: tuple[bytes, ...] = field(default=(), repr=False)   # clés de lot, mémoire seulement
+    redactions: tuple[int, ...] = ()                 # secrets masqués par famille (redaction.KINDS)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -251,7 +256,10 @@ def analyze(body: bytes, min_bits: int) -> Analysis:
 
     out.merkle_root = hklib.merkle_root(leaves)
     out.merkle_leaves = tuple(leaf.hex() for leaf in leaves)
-    out.rows_copy = event_rows_copy(env.batch_id, logs, batch.event_times, out.merkle_leaves)
+    cleaned = [privacy.clean_event(event, _CONFIG["hmac_key"]) for event in logs]
+    out.rows_copy = event_rows_copy(env.batch_id, logs, cleaned, batch.event_times, out.merkle_leaves)
+    out.archive_events, out.subjects, out.batch_keys, out.sealed_blocks = privacy.seal_events(env.batch_id, logs, cleaned)
+    out.redactions = privacy.total_redactions(cleaned)
     return out
 
 
@@ -278,21 +286,19 @@ def _copy_text(value: str | None) -> str:
     return value.translate(_COPY_ESCAPES) if _COPY_SPECIAL.search(value) else value
 
 
-def event_rows_copy(batch_id: str, logs: list[dict[str, Any]], times: list[datetime],
-                    leaves_hex: tuple[str, ...]) -> bytes:
+def event_rows_copy(batch_id: str, logs: list[dict[str, Any]], cleaned: list[dict[str, Any]],
+                    times: list[datetime], leaves_hex: tuple[str, ...]) -> bytes:
     """Lignes de la table `events` au format texte de COPY (le chemin d'insertion le moins coûteux
     pour la base : -30 % de CPU Postgres mesuré face à INSERT ... jsonb_to_recordset).
 
-    Les colonnes d'identification et de contenu viennent de privacy.clean_event (responsable C) :
-    ce module ne décide jamais lui-même de ce qui est conservé en clair.
+    Les colonnes d'identification et de contenu viennent de privacy.clean_event (`cleaned`,
+    responsable C) : ce module ne décide jamais lui-même de ce qui est conservé en clair.
     """
     # Seuls source_node, action et content_masked sont du texte libre : le reste est validé par le
     # schéma (UUID, énumérations, entier, date) ou produit ici (HMAC et hash en hexadécimal).
-    hmac_key = _CONFIG["hmac_key"]
     text = _copy_text
     lines = []
-    for index, (event, ts, leaf) in enumerate(zip(logs, times, leaves_hex)):
-        clean = privacy.clean_event(event, hmac_key)
+    for index, (event, clean, ts, leaf) in enumerate(zip(logs, cleaned, times, leaves_hex)):
         lines.append("\t".join((
             event["log_id"], batch_id, ts.isoformat(), event["source_type"], text(event["source_node"]),
             text(clean["src_ip_pseudo"]), text(clean["dst_ip_pseudo"]), text(clean["subject_pseudo"]),
