@@ -9,9 +9,12 @@ Pour éviter les conflits Git, il ne change plus après la mise en place du sque
     app/pipeline.py      A             2 (calculs purs, exécutés dans un pool de processus)
     app/storage.py       B             3 (archivage N1/N2/N3, /storage/status)
     app/integrity.py     B             4 (vérificateur, réparation, /integrity/*)
-    app/privacy.py       C             3 (nettoyage, pseudonymes, secrets, chiffrement) + 5 (effacement)
+    app/privacy.py       C             3 (nettoyage, pseudonymes, chiffrement) + 5 (effacement)
+    app/redaction.py     C             3 (masquage des secrets, minimisation du texte libre)
+    app/keystore.py      C             3 + 5 (clés par sujet, KEK dérivée de HK_MASTER_KEY)
     app/forensics.py     C             5 (/forensics/search)
     app/audit.py         C             5 (journal d'audit chaîné, /audit/access)
+    app/security.py      commun        jeton jury, approbations, en-têtes d'enquête
     app/metrics.py       commun        toutes les métriques (noms imposés)
     app/hklib.py         organisation  calculs de référence (ne pas modifier)
 """
@@ -108,7 +111,9 @@ async def db_watch(app: FastAPI) -> None:
 
 
 # Modules qui ont des tâches de fond : chacun expose `start(app) -> list[Task]` et `stop(app)`.
-BACKGROUND_MODULES = (ingest, storage, integrity)
+# Ordre de démarrage : journal et clés d'abord, archivage et vérification ensuite, et la réception
+# (porte d'entrée) en dernier ; arrêt dans l'ordre inverse.
+BACKGROUND_MODULES = (audit, privacy, storage, integrity, ingest)
 
 
 @asynccontextmanager
