@@ -140,4 +140,4 @@ Responsable : C (`forensics.py`, `audit.py`, `privacy.py`, `security.py`).
 - [x] archive décompressée dans un dossier neuf : démarre réseau coupé, `healthy` en moins de 5 min
   - `remettre.py` → `HK2026_ex-junction.zip` (75 fichiers) décompressée dans un dossier vide : build + démarrage → `healthy` en 32 s (couches Docker en cache) ; `validate.py --base-url` sur cette instance : PASS.
 - [x] `README.md` complet, aucun `.env` ni clé privée dans l'archive
-  - archive inspectée : aucun `.env`, `.pem`, `.key` ; aucun en-tête `-----BEGIN … PRIVATE KEY` (les fausses clés des tests sont assemblées à l'exécution) ; README sans « TODO » (preflight `marqueurs_inacheves` : PASS).
+  - archive inspectée : aucun `.env`, `.pem`, `.key` ; aucun en-tête `-----BEGIN … PRIVATE KEY` (les fausses clés des tests sont assemblées à l'exécution) ; README sans marqueur de travail inachevé (preflight `marqueurs_inacheves` : PASS).
