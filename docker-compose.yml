@@ -41,6 +41,13 @@ x-minio: &minio
     MINIO_ROOT_PASSWORD: ${HK_MINIO_ROOT_PASSWORD:-change-me-minio}
     MINIO_BROWSER: "off"
     MINIO_PROMETHEUS_AUTH_TYPE: public   # /minio/v2/metrics/cluster lisible par Prometheus (réseau data interne)
+    # Limite de 0,25 vCPU : sans ceci, le runtime Go lance un fil par cœur de l'hôte et le quota CFS
+    # l'étrangle. Un seul fil d'exécution Go tient le même quota sans à-coups.
+    GOMAXPROCS: "1"
+    # Le décompte d'objets publié par MinIO (minio_cluster_usage_object_total, lu par le tableau F)
+    # vient de son scanner ; à la vitesse par défaut il restait figé plusieurs minutes. Les objets
+    # étant peu nombreux (archives regroupées), un passage rapide coûte peu.
+    MINIO_SCANNER_SPEED: fastest
   networks: [data]
   restart: unless-stopped
   deploy:
