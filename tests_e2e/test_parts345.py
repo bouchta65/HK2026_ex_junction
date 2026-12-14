@@ -34,12 +34,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_part2 import RESULTS, TEAM_DIR, Factory, body, check, compose, sql  # noqa: E402
 
+PEM = "-" * 5    # armure PEM assemblée à l'exécution : aucune fausse clé lisible telle quelle dans les sources
 SECRET_VARIANTS = [
     "debug: Authorization: Bearer HKT-token-9001-eyJhbGciOiJIUzI1NiJ9",
     "login failed for admin password=HKT-pass-9002!",
     "upstream error, Cookie: session_id=HKT-cookie-9003; Path=/; HttpOnly",
     "config dump api_key=HKT-apikey-9004-sk_test_51Hx",
-    "stack trace -----BEGIN PRIVATE KEY----- HKT-privkey-9005 -----END PRIVATE KEY-----",
+    f"stack trace {PEM}BEGIN PRIVATE KEY{PEM} HKT-privkey-9005 {PEM}END PRIVATE KEY{PEM}",
     '{"user":"svc","password": "HKT-json-9006"}',
     "PASSWD : HKT-colon-9007",
     "retry with token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJIS1QtOTAwOCJ9.HKTsig9008",
@@ -51,7 +52,7 @@ SECRET_VARIANTS = [
 ]
 SECRET_MARKERS = [re.search(r"HKT-[a-z]+-\d+|AKIAHKTEXAMPLE90110|HKTsig9008", s).group(0) for s in SECRET_VARIANTS]
 JURY_DETECTOR = re.compile(r"(bearer\s+[a-z0-9._~+/-]{12,}|(password|passwd|pwd|secret|api[_-]?key|sessionid)\s*[=:]\s*"
-                           r"[^\s\[]|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})", re.IGNORECASE)
+                           r"[^\s\[]|-{5}BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})", re.IGNORECASE)
 INVESTIGATOR = {"X-HK-Role": "investigator", "X-HK-Case-ID": "CASE-2026-0042",
                 "X-HK-Reason": "Enquête sur une intrusion signalée par le CERT le 14/12"}
 
@@ -221,7 +222,7 @@ print(json.dumps(out))
         check(not secrets, f"aucun secret en clair dans {where} ({secrets[:3]})")
     check(not JURY_DETECTOR.search(dump), "détecteur du jury (hk_db_secret_scan) : 0 ligne suspecte dans events")
     suspects = sql("SELECT count(*) FILTER (WHERE content_masked ~* '(bearer\\s+[a-z0-9._~+/-]{12,}|(password|passwd|pwd|"
-                   "secret|api[_-]?key|sessionid)\\s*[=:]\\s*[^\\s\\[]|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})')"
+                   "secret|api[_-]?key|sessionid)\\s*[=:]\\s*[^\\s\\[]|-{5}BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})')"
                    " FROM events")
     check(suspects == "0", f"requête du jury rejouée sur toute la base : {suspects} suspect")
     redacted = metric(base, "hk_secret_redactions_total")

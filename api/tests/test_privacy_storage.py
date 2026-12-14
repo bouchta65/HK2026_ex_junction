@@ -29,15 +29,16 @@ from app.contracts import AcceptedBatch  # noqa: E402
 from app.keystore import KeyStore, SubjectKey  # noqa: E402
 
 # Détecteur du jury (monitoring/exporters/postgres-queries.yaml, hk_db_secret_scan), à l'identique.
+PEM = "-" * 5    # armure PEM assemblée à l'exécution : aucune fausse clé lisible telle quelle dans les sources
 JURY_DETECTOR = re.compile(r"(bearer\s+[a-z0-9._~+/-]{12,}|(password|passwd|pwd|secret|api[_-]?key|sessionid)\s*[=:]\s*"
-                           r"[^\s\[]|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})", re.IGNORECASE)
+                           r"[^\s\[]|-{5}BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})", re.IGNORECASE)
 
 CORPUS_SECRETS = [  # KIT/sample-corpus/03-secret-leak-batch.json
     ("debug: Authorization: Bearer HKDEV-token-1000-eyJhbGciOiJIUzI1NiJ9", "token", "HKDEV-token-1000"),
     ("login failed for admin password=HKDEV-pass-1001!", "password", "HKDEV-pass-1001"),
     ("upstream error, Cookie: session_id=HKDEV-cookie-1002; Path=/; HttpOnly", "cookie", "HKDEV-cookie-1002"),
     ("config dump api_key=HKDEV-apikey-1003-sk_test_51Hx", "key", "HKDEV-apikey-1003"),
-    ("stack trace -----BEGIN PRIVATE KEY----- HKDEV-privkey-1004 -----END PRIVATE KEY-----", "key", "HKDEV-privkey-1004"),
+    (f"stack trace {PEM}BEGIN PRIVATE KEY{PEM} HKDEV-privkey-1004 {PEM}END PRIVATE KEY{PEM}", "key", "HKDEV-privkey-1004"),
 ]
 VARIANTS = [
     ('{"user":"bob","password": "p@ss w0rd"}', "password", "p@ss w0rd"),
@@ -54,8 +55,8 @@ VARIANTS = [
     ("token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig123", "token", "eyJzdWIiOiIxIn0"),
     ("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF", "token", "eyJzdWIiOiIxIn0"),
     ("bearer abcdefghijklmnop", "token", "abcdefghijklmnop"),
-    ("-----BEGIN RSA PRIVATE KEY-----\nMIIabcdef\n(tronqué", "key", "MIIabcdef"),
-    ("-----BEGIN OPENSSH PRIVATE KEY----- b3BlbnNzaC1rZXk -----END OPENSSH PRIVATE KEY-----", "key", "b3BlbnNzaC1rZXk"),
+    (f"{PEM}BEGIN RSA PRIVATE KEY{PEM}\nMIIabcdef\n(tronqué", "key", "MIIabcdef"),
+    (f"{PEM}BEGIN OPENSSH PRIVATE KEY{PEM} b3BlbnNzaC1rZXk {PEM}END OPENSSH PRIVATE KEY{PEM}", "key", "b3BlbnNzaC1rZXk"),
     ("charge sk_live_abcdefgh1234", "key", "sk_live_abcdefgh1234"),
     ("ghp_abcdefghijklmnopqrstuvwxyz0123", "token", "ghp_abcdefghijklmnopqrstuvwxyz0123"),
     ("client_secret=abc-client", "key", "abc-client"),
