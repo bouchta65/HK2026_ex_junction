@@ -1,4 +1,4 @@
-# Preuves — équipe mon-equipe
+# Preuves — équipe ex_junction (ex-junction)
 
 Cochez un point (`- [x]`) seulement quand vous l'avez **constaté**, et écrivez sa preuve juste en dessous : commande lancée et résultat, requête SQL, capture (fichier dans `preuves/`). Le jury refait les mêmes vérifications.
 
@@ -138,6 +138,6 @@ Responsable : C (`forensics.py`, `audit.py`, `privacy.py`, `security.py`).
   - chaque case « stat » de la Synthèse et des tableaux A, B, C, D, F, G exécutée sur Prometheus après les essais : toutes renvoient une valeur (A et F « débit » à 0 hors charge, normal). Exception propre à Docker Desktop Windows : les cases CPU/redémarrages de cAdvisor n'ont pas les labels compose (alimentées sous Linux, machine du jury).
 - [ ] `validate.py --base-url` et `preflight-submission.py --stage final` : PASS
 - [x] archive décompressée dans un dossier neuf : démarre réseau coupé, `healthy` en moins de 5 min
-  - `remettre.py` → `HK2026_mon-equipe.zip` (75 fichiers) décompressée dans un dossier vide : build + démarrage → `healthy` en 32 s (couches Docker en cache) ; `validate.py --base-url` sur cette instance : PASS.
+  - `remettre.py` → `HK2026_ex-junction.zip` (75 fichiers) décompressée dans un dossier vide : build + démarrage → `healthy` en 32 s (couches Docker en cache) ; `validate.py --base-url` sur cette instance : PASS.
 - [x] `README.md` complet, aucun `.env` ni clé privée dans l'archive
   - archive inspectée : aucun `.env`, `.pem`, `.key` ; aucun en-tête `-----BEGIN … PRIVATE KEY` (les fausses clés des tests sont assemblées à l'exécution) ; README sans « TODO » (preflight `marqueurs_inacheves` : PASS).

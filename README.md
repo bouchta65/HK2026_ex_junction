@@ -1,4 +1,4 @@
-# Équipe mon-equipe — Chronique de confiance
+# Équipe ex_junction — Chronique de confiance
 
 Une chaîne de preuve pour des journaux : on reçoit des lots signés, on refuse tout ce qui est
 douteux sans laisser de trace, on nettoie avant d'écrire, on range dans quatre lieux dont deux
